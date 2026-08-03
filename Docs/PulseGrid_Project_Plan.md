@@ -24,14 +24,14 @@ client → nginx (gateway) → stats-service → habit-service → user-service
 
 **Services:**
 
-| Service | Port | Responsibility | Depends on |
-|---|---|---|---|
-| user-service | 8001 | Create / fetch users | — |
-| habit-service | 8002 | Create habits, mark complete; verifies user via user-service | user-service |
-| stats-service | 8003 | Aggregate stats per user | habit-service |
-| nginx | 8080 | API gateway / reverse proxy — routes /users, /habits, /stats | all 3 above |
-| prometheus | 9090 | Scrapes /metrics from all 3 services | — |
-| grafana | 3000 | Dashboards on top of Prometheus | prometheus |
+| Service | Host port | Container port | Responsibility | Depends on |
+|---|---|---|---|---|
+| user-service | 8001 | 8000 | Create / fetch users | — |
+| habit-service | 8002 | 8000 | Create habits, mark complete; verifies user via user-service | user-service |
+| stats-service | 8003 | 8000 | Aggregate stats per user | habit-service |
+| nginx | 8080 | 80 | API gateway / reverse proxy — routes /users, /habits, /stats | all 3 above |
+| prometheus | 9090 | 9090 | Scrapes /metrics from all 3 services | — |
+| grafana | 3000 | 3000 | Dashboards on top of Prometheus | prometheus |
 
 All 6 containers sit on one Docker Compose network. Services call each other by container name (e.g. `http://user-service:8000/users/1`), not localhost — this is the core Docker networking concept the project teaches.
 
@@ -41,28 +41,77 @@ All 6 containers sit on one Docker Compose network. Services call each other by 
 
 ```
 pulsegrid/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # GitHub Actions: lint/test + optional image build
+├── Docs/
+│   └── PulseGrid_Project_Plan.md  # This plan
 ├── user-service/
-│   ├── main.py
+│   ├── app/
+│   │   ├── __init__.py
+│   │   └── main.py                # FastAPI routes + Prometheus instrumentator
+│   ├── tests/
+│   │   ├── __init__.py
+│   │   └── test_main.py           # Smoke / unit tests for CI
 │   ├── requirements.txt
-│   └── Dockerfile
+│   ├── Dockerfile
+│   └── .dockerignore
 ├── habit-service/
-│   ├── main.py
+│   ├── app/
+│   │   ├── __init__.py
+│   │   └── main.py
+│   ├── tests/
+│   │   ├── __init__.py
+│   │   └── test_main.py
 │   ├── requirements.txt
-│   └── Dockerfile
+│   ├── Dockerfile
+│   └── .dockerignore
 ├── stats-service/
-│   ├── main.py
+│   ├── app/
+│   │   ├── __init__.py
+│   │   └── main.py
+│   ├── tests/
+│   │   ├── __init__.py
+│   │   └── test_main.py
 │   ├── requirements.txt
-│   └── Dockerfile
+│   ├── Dockerfile
+│   └── .dockerignore
 ├── nginx/
-│   └── nginx.conf
+│   └── nginx.conf                 # Reverse-proxy location blocks
 ├── prometheus/
-│   └── prometheus.yml
+│   └── prometheus.yml             # Scrape configs for the 3 services
 ├── grafana/
-│   └── dashboards/pulsegrid.json
-├── .github/workflows/ci.yml
-├── docker-compose.yml
-└── README.md
+│   ├── provisioning/
+│   │   ├── datasources/
+│   │   │   └── datasource.yml     # Auto-wire Prometheus (no manual UI setup)
+│   │   └── dashboards/
+│   │       └── dashboards.yml     # Tell Grafana where to load JSON dashboards
+│   └── dashboards/
+│       └── pulsegrid.json         # Pre-built FastAPI / request metrics dashboard
+├── .env.example                   # Documented env vars (copy → .env if overriding)
+├── .gitignore                     # .env, __pycache__, .venv, SQLite files, IDE junk
+├── docker-compose.yml             # All 6 services + shared network
+└── README.md                      # Architecture, quickstart, curl demo
 ```
+
+**Files intentionally omitted (not needed for this scope):**
+- Root `Dockerfile` — each service has its own
+- Kubernetes / Helm — Compose-only project
+- Redis / Postgres — SQLite or in-memory dict is enough
+- TLS / secrets manager — local demo only
+- `Makefile` — optional nicety; `docker compose` is sufficient
+
+**Env vars (via `.env` / `.env.example`, all optional with sensible defaults):**
+
+| Variable | Default | Used by |
+|---|---|---|
+| `USER_SERVICE_URL` | `http://user-service:8000` | habit-service |
+| `HABIT_SERVICE_URL` | `http://habit-service:8000` | stats-service |
+| `GF_SECURITY_ADMIN_USER` | `admin` | grafana |
+| `GF_SECURITY_ADMIN_PASSWORD` | `admin` | grafana |
+| `GF_USERS_ALLOW_SIGN_UP` | `false` | grafana |
+
+A committed `.env` is **not** required — Compose defaults cover local runs. `.env.example` exists so overrides are documented; `.gitignore` excludes `.env` if you create one.
 
 ---
 
@@ -71,14 +120,20 @@ pulsegrid/
 ### user-service
 - `POST /users` — body: `{name, email}` → returns `{id, name, email}`
 - `GET /users/{id}` → returns user or 404
+- `GET /health` — liveness
+- `GET /metrics` — Prometheus scrape target
 
 ### habit-service
 - `POST /habits` — body: `{user_id, title}` → calls `GET user-service/users/{user_id}` first; 404 if user doesn't exist
 - `GET /habits/{user_id}` → list all habits for a user
 - `POST /habits/{id}/complete` → increments completion count, stores timestamp
+- `GET /health` — liveness
+- `GET /metrics` — Prometheus scrape target
 
 ### stats-service
 - `GET /stats/{user_id}` → calls `GET habit-service/habits/{user_id}`, returns `{total_habits, total_completions, most_completed}`
+- `GET /health` — liveness
+- `GET /metrics` — Prometheus scrape target
 
 Storage: SQLite (one file per service) or in-memory dict — either is fine, the project doesn't test on data durability.
 
@@ -88,8 +143,9 @@ Storage: SQLite (one file per service) or in-memory dict — either is fine, the
 
 ### Phase 1 — Scaffolding (30 min)
 - Create the repo folder structure shown above.
-- In Cursor, generate a minimal FastAPI skeleton for each of the 3 services (just the app object + one health check route each) to confirm they run individually with `uvicorn` first.
-- Write a one-line `Dockerfile` for each service (same pattern, just different app names) — python:3.11-slim base, copy, pip install, uvicorn CMD.
+- Generate a minimal FastAPI skeleton for each of the 3 services (app object + health check) to confirm they run individually with `uvicorn` first.
+- Write a Dockerfile for each service (same pattern, different app names) — `python:3.11-slim` base, copy, pip install, uvicorn CMD.
+- Add `.gitignore`, `.dockerignore` per service, and `.env.example`.
 
 ### Phase 2 — Service logic (60–90 min)
 - Build user-service endpoints first (no dependencies on anything else).
@@ -98,8 +154,8 @@ Storage: SQLite (one file per service) or in-memory dict — either is fine, the
 - Test the full chain manually with curl: create a user, create a habit for them, mark it complete, fetch stats.
 
 ### Phase 3 — Containerize (30–45 min)
-- Write `docker-compose.yml` defining all 3 FastAPI services on a shared network, each with its own port mapping.
-- Replace any `localhost` references in the inter-service calls with the Docker Compose service name (e.g. `user-service`).
+- Write `docker-compose.yml` defining all 3 FastAPI services on a shared network, each with host→container port mapping (`8001:8000`, etc.).
+- Use env-driven service URLs (Compose service names), not `localhost`.
 - Run `docker compose up --build` and re-test the full chain through the exposed ports.
 
 ### Phase 4 — Nginx gateway (20–30 min)
@@ -108,17 +164,17 @@ Storage: SQLite (one file per service) or in-memory dict — either is fine, the
 - Re-test everything through nginx's single port (8080) instead of hitting services directly.
 
 ### Phase 5 — Observability (45–60 min)
-- `pip install prometheus-fastapi-instrumentator` in all 3 services; add the 3-line instrumentation snippet to each — exposes `/metrics` automatically.
-- Add `prometheus` service to compose with a `prometheus.yml` scrape config listing all 3 service targets.
-- Add `grafana` service to compose. Log in, add Prometheus as a data source, import a public FastAPI dashboard JSON (search grafana.com dashboards for "FastAPI").
+- `pip install prometheus-fastapi-instrumentator` in all 3 services; instrument each app — exposes `/metrics` automatically.
+- Add `prometheus` service to compose with a `prometheus.yml` scrape config listing all 3 service targets (container port `8000`).
+- Add `grafana` service with **provisioned** datasource + dashboard JSON so login is `admin`/`admin` and the dashboard appears with no manual UI setup.
 - Generate some traffic (curl loop) and confirm the dashboard updates live — per-service request rate, latency, error rate panels.
 
 ### Phase 6 — CI pipeline (20–30 min)
-- Add `.github/workflows/ci.yml`: on push, spin up a matrix job per service that installs deps and runs a basic test file (even 2–3 pytest smoke tests per service is enough).
+- Add `.github/workflows/ci.yml`: on push, matrix job per service that installs deps and runs pytest smoke tests.
 - Optional stretch: add a build step that builds each Docker image to confirm the Dockerfiles are valid.
 
 ### Phase 7 — Polish (20 min)
-- Write a README with the architecture diagram, setup instructions (`docker compose up`), and a short project rationale.
+- Write a README with the architecture diagram, setup instructions (`docker compose up`), curl demo, and short project rationale.
 - Take a screenshot of the live Grafana dashboard — useful for a portfolio site or LinkedIn post, not just the CV line.
 
 ---
@@ -168,24 +224,15 @@ Instrumentator().instrument(app).expose(app)
 
 ---
 
-## 7. CV Bullet Point
+## 7. Prerequisites (what you need installed)
 
-**PulseGrid** | Docker, FastAPI, Nginx, Prometheus, Grafana, GitHub Actions | GitHub
-
-- Built a 3-service microservices system (user, habit, stats) with inter-service HTTP calls, an Nginx API gateway, and Docker Compose orchestration.
-- Instrumented all services with Prometheus metrics and built Grafana dashboards to monitor per-service request rate, latency, and error rate in real time.
-
----
-
-## 8. Likely AI Interview Questions on This Project
-
-- Why did you split this into 3 separate services instead of one app?
-- What happens if user-service goes down while habit-service is running — how does your system behave?
-- Why put Nginx in front of the services instead of exposing them directly?
-- What does Prometheus actually do, and how is it different from what Grafana does?
-- How do the containers find each other by name inside Docker Compose?
-- If this had to scale to 10x traffic, what's the first thing you'd change?
-- What would you add if you had another week? (retry logic, circuit breaker on the inter-service call, persistent DB instead of SQLite/in-memory, auth)
+| Tool | Required? | Why |
+|---|---|---|
+| Docker Desktop (or Docker Engine + Compose v2) | **Yes** | Runs all 6 containers |
+| Git | Yes | Version control / push for CI |
+| GitHub remote | Only for CI | Actions run after you push |
+| Local Python 3.11+ | Optional | Handy for editing/tests outside containers; not required if you only use Compose |
+| Cloud accounts / API keys / paid services | **No** | Fully local stack |
 
 ---
 
