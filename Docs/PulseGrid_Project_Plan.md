@@ -29,7 +29,7 @@ client → nginx (gateway) → stats-service → habit-service → user-service
 | user-service | 8001 | 8000 | Create / fetch users | — |
 | habit-service | 8002 | 8000 | Create habits, mark complete; verifies user via user-service | user-service |
 | stats-service | 8003 | 8000 | Aggregate stats per user | habit-service |
-| nginx | 8080 | 80 | API gateway / reverse proxy — routes /users, /habits, /stats | all 3 above |
+| nginx | 8088 | 80 | API gateway / reverse proxy — routes /users, /habits, /stats | all 3 above |
 | prometheus | 9090 | 9090 | Scrapes /metrics from all 3 services | — |
 | grafana | 3000 | 3000 | Dashboards on top of Prometheus | prometheus |
 

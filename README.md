@@ -5,7 +5,7 @@ End-to-end habit tracker split into three FastAPI microservices, fronted by Ngin
 ## Architecture
 
 ```
-client → nginx (:8080) → stats-service → habit-service → user-service
+client → nginx (:8088) → stats-service → habit-service → user-service
                               ↑              ↑
                          Prometheus scrapes /metrics on all three
                               ↑
@@ -14,7 +14,7 @@ client → nginx (:8080) → stats-service → habit-service → user-service
 
 | Service | Host port | Role |
 |---|---|---|
-| nginx | 8080 | API gateway |
+| nginx | 8088 | API gateway (8080 often busy on Windows) |
 | user-service | 8001 | Create / fetch users |
 | habit-service | 8002 | Habits + completion; verifies user exists |
 | stats-service | 8003 | Aggregated stats per user |
@@ -35,20 +35,20 @@ Optional overrides: copy `.env.example` to `.env`.
 
 ```bash
 # 1. Create a user
-curl -s -X POST http://localhost:8080/users \
+curl -s -X POST http://localhost:8088/users \
   -H "Content-Type: application/json" \
   -d "{\"name\":\"Ada\",\"email\":\"ada@example.com\"}"
 
 # 2. Create a habit for user 1
-curl -s -X POST http://localhost:8080/habits \
+curl -s -X POST http://localhost:8088/habits \
   -H "Content-Type: application/json" \
   -d "{\"user_id\":1,\"title\":\"Drink water\"}"
 
 # 3. Mark habit 1 complete
-curl -s -X POST http://localhost:8080/habits/1/complete
+curl -s -X POST http://localhost:8088/habits/1/complete
 
 # 4. Fetch stats
-curl -s http://localhost:8080/stats/1
+curl -s http://localhost:8088/stats/1
 ```
 
 Expected stats shape: `{"total_habits":1,"total_completions":1,"most_completed":"Drink water"}`.
