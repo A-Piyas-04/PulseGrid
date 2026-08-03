@@ -1,1 +1,81 @@
-﻿
+﻿services:
+  user-service:
+    build: ./user-service
+    container_name: user-service
+    ports:
+      - "8001:8000"
+    networks:
+      - pulsegrid
+
+  habit-service:
+    build: ./habit-service
+    container_name: habit-service
+    ports:
+      - "8002:8000"
+    environment:
+      USER_SERVICE_URL: ${USER_SERVICE_URL:-http://user-service:8000}
+    depends_on:
+      - user-service
+    networks:
+      - pulsegrid
+
+  stats-service:
+    build: ./stats-service
+    container_name: stats-service
+    ports:
+      - "8003:8000"
+    environment:
+      HABIT_SERVICE_URL: ${HABIT_SERVICE_URL:-http://habit-service:8000}
+    depends_on:
+      - habit-service
+    networks:
+      - pulsegrid
+
+  nginx:
+    image: nginx:alpine
+    container_name: pulsegrid-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - user-service
+      - habit-service
+      - stats-service
+    networks:
+      - pulsegrid
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: pulsegrid-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - user-service
+      - habit-service
+      - stats-service
+    networks:
+      - pulsegrid
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: pulsegrid-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: ${GF_USERS_ALLOW_SIGN_UP:-false}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - pulsegrid
+
+networks:
+  pulsegrid:
+    driver: bridge
